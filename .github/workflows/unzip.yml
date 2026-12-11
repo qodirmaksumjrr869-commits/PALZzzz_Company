@@ -6,7 +6,7 @@ on:
       archive:
         description: ZIP file path inside the repository
         required: true
-        default: project.zip
+        default: PALZzzyy-Company-v0.2.zip
 
 jobs:
   extract:
