@@ -1,0 +1,38 @@
+name: Extract uploaded project archive
+
+on:
+  workflow_dispatch:
+    inputs:
+      archive:
+        description: ZIP file path inside the repository
+        required: true
+        default: project.zip
+
+jobs:
+  extract:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Validate and extract ZIP safely
+        env:
+          ARCHIVE: ${{ inputs.archive }}
+        run: |
+          python - <<'PY'
+          import os, zipfile
+          archive = os.environ["ARCHIVE"]
+          if not os.path.isfile(archive):
+              raise SystemExit(f"Archive not found: {archive}")
+          out = "extracted_project"
+          os.makedirs(out, exist_ok=True)
+          with zipfile.ZipFile(archive) as z:
+              for member in z.infolist():
+                  target = os.path.realpath(os.path.join(out, member.filename))
+                  if not target.startswith(os.path.realpath(out) + os.sep):
+                      raise SystemExit("Unsafe path in archive")
+              z.extractall(out)
+          print("Extracted into", out)
+          PY
+      - uses: actions/upload-artifact@v4
+        with:
+          name: extracted-project
+          path: extracted_project/
