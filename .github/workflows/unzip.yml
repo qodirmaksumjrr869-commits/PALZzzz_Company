@@ -1,45 +1,117 @@
-name: Extract uploaded project archive
+
+name: Extract ZIP to Repository Root
 
 on:
   workflow_dispatch:
     inputs:
       archive:
-        description: ZIP file path inside the repository
+        description: "Path to ZIP file in repository"
         required: true
-        default: PALZzzyy-Company-v0.2.zip
+        default: "PALZzzyy-Company-v0.2.zip"
+
+permissions:
+  contents: write
 
 jobs:
   extract:
+    name: Extract and Commit
     runs-on: ubuntu-latest
+
     steps:
-      - uses: actions/checkout@v4
-      - name: Validate and extract ZIP safely
+      - name: Checkout Repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Extract ZIP
         env:
           ARCHIVE: ${{ inputs.archive }}
         run: |
-          python - <<'PY'
-          import os, zipfile
-          archive = os.environ["ARCHIVE"]
-          if not os.path.isfile(archive):
-              raise SystemExit(f"Archive not found: {archive}")
-          out = "extracted_project"
-          os.makedirs(out, exist_ok=True)
-          with zipfile.ZipFile(archive) as z:
-              for member in z.infolist():
-                  target = os.path.realpath(os.path.join(out, member.filename))
-                  if not target.startswith(os.path.realpath(out) + os.sep):
-                      raise SystemExit("Unsafe path in archive")
-              z.extractall(out)
-          print("Extracted into", out)
-          PY
-      - permissions:
-  contents: write
+          python3 - <<'PY'
+          import os
+          import zipfile
+          from pathlib import PurePosixPath
 
-# Setelah ekstraksi:
-- name: Commit extracted files
-  run: |
-    git config user.name "github-actions[bot]"
-    git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-    git add -A
-    git commit -m "Extract project into repository root" || echo "No changes"
-    git push
+          repo = os.path.realpath(".")
+          archive = os.path.realpath(os.environ["ARCHIVE"])
+
+          if not archive.startswith(repo + os.sep):
+              raise SystemExit("ZIP must be inside repository.")
+
+          if not os.path.isfile(archive):
+              raise SystemExit("ZIP file not found.")
+
+          with zipfile.ZipFile(archive, "r") as z:
+              files = [
+                  item for item in z.infolist()
+                  if not item.is_dir()
+              ]
+
+              if not files:
+                  raise SystemExit("ZIP is empty.")
+
+              paths = [
+                  PurePosixPath(item.filename).parts
+                  for item in files
+              ]
+
+              common_root = None
+
+              if all(len(p) > 1 for p in paths):
+                  first = paths[0][0]
+
+                  if all(p[0] == first for p in paths):
+                      common_root = first
+
+              for item, parts in zip(files, paths):
+                  path = PurePosixPath(item.filename)
+
+                  if path.is_absolute() or ".." in parts:
+                      raise SystemExit("Unsafe ZIP path.")
+
+                  if not parts or parts[0] == ".git":
+                      raise SystemExit("Blocked ZIP path.")
+
+                  relative = (
+                      parts[1:] if common_root else parts
+                  )
+
+                  if not relative or relative[0] == ".git":
+                      raise SystemExit("Blocked ZIP path.")
+
+                  destination = os.path.realpath(
+                      os.path.join(repo, *relative)
+                  )
+
+                  if not destination.startswith(repo + os.sep):
+                      raise SystemExit("Invalid destination.")
+
+                  os.makedirs(
+                      os.path.dirname(destination),
+                      exist_ok=True
+                  )
+
+                  with z.open(item) as source:
+                      with open(destination, "wb") as target:
+                          target.write(source.read())
+
+          print("Extraction completed in repository root.")
+          PY
+
+      - name: Commit Changes
+        env:
+          ARCHIVE: ${{ inputs.archive }}
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+
+          git add -A
+          git reset -- "$ARCHIVE" || true
+
+          if git diff --cached --quiet; then
+            echo "No changes to commit."
+          else
+            git commit -m "Extract ZIP into repository root"
+            git push origin "HEAD:${GITHUB_REF_NAME}"
+          fi
+          
